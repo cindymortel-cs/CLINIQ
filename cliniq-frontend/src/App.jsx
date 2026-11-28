@@ -39,6 +39,63 @@ import PatientAnnouncements from './PatientAnnouncements'
 import { cliniqApi, API_BASE, connectQueueSocket } from './api/cliniqApi'
 import { initMobileNotifications, triggerQueueNotification, playAlertChime } from './mobileNotifications'
 
+function getOrCreateDeviceTag() {
+  const storageKey = 'cliniq_patient_device_tag'
+  if (typeof window === 'undefined') return 'WEB'
+  try {
+    let existing = window.localStorage.getItem(storageKey)
+    if (!existing) {
+      existing = Math.random().toString(36).slice(2, 6).toUpperCase()
+      window.localStorage.setItem(storageKey, existing)
+    }
+    return existing
+  } catch {
+    return 'WEB'
+  }
+}
+
+function buildDeviceLabel() {
+  if (typeof window === 'undefined') return 'Clinic Browser'
+  const ua = navigator.userAgent || ''
+  const isCapacitor = Boolean(window.Capacitor?.isNativePlatform?.() || window.Capacitor)
+  const isAndroid = /Android/i.test(ua)
+  const isIOS = /iPhone|iPad|iPod/i.test(ua)
+
+  let platformName = 'Laptop / Desktop Browser'
+  if (isCapacitor) {
+    platformName = isIOS ? 'iPhone App' : 'Android App'
+  } else if (isIOS) {
+    platformName = 'iPhone / iOS Browser'
+  } else if (isAndroid) {
+    platformName = 'Android Browser'
+  }
+
+  return `${platformName} · ${getOrCreateDeviceTag()}`
+}
+
+function registerCurrentDevice(userId) {
+  if (!userId) return Promise.resolve(null)
+  return cliniqApi.getUserDevices(userId, buildDeviceLabel()).catch(() => null)
+}
+
+async function unregisterCurrentDevice(userId) {
+  if (!userId) return
+  const deviceLabel = buildDeviceLabel()
+  try {
+    if (typeof cliniqApi.signOutDevice === 'function') {
+      await cliniqApi.signOutDevice(userId, deviceLabel)
+      return
+    }
+  } catch {}
+  try {
+    await fetch(`${API_BASE}/users/${userId}/devices/signout?device=${encodeURIComponent(deviceLabel)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ device: deviceLabel }),
+    })
+  } catch {}
+}
+
 function ReconnectionStatusBanner({ onReconnectSync }) {
   const [connState, setConnState] = useState(
     typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'online'
@@ -370,6 +427,8 @@ function App() {
   const [cutOffModal, setCutOffModal] = useState(null)
   const [inAppAlert, setInAppAlert] = useState(null)
 
+  const currentUserRef = useRef(currentUser)
+  const activeTicketRef = useRef(activeTicket)
   const previousActiveTicketRef = useRef(null)
   const lastNotifiedStatusRef = useRef('')
   const acknowledgedApproachingTicketRef = useRef(null)
@@ -377,6 +436,14 @@ function App() {
   const justCheckedInUntilRef = useRef(0)
   const wasPausedRef = useRef(false)
   const isStaffMode = new URLSearchParams(window.location.search).has('staff')
+
+  useEffect(() => {
+    currentUserRef.current = currentUser
+  }, [currentUser])
+
+  useEffect(() => {
+    activeTicketRef.current = activeTicket
+  }, [activeTicket])
 
   useEffect(() => {
     let hideTimer = null
@@ -445,16 +512,9 @@ function App() {
   }, [])
 
   const refreshPatientData = useCallback(
-    async (userObj = currentUser) => {
+    async (userObj = currentUserRef.current) => {
       if (!userObj?.id) return
       try {
-        const isAndroid =
-          typeof window !== 'undefined' &&
-          (Boolean(window.Capacitor) || /Android/i.test(navigator.userAgent))
-        const currentDeviceLabel = isAndroid
-          ? 'Android Mobile Device'
-          : 'Current Browser Session'
-
         const [freshUser, svcs, active, history, anns, dash, qStatus] = await Promise.all([
           cliniqApi.getUser(userObj.id).catch(() => null),
           cliniqApi.getServices(userObj.role),
@@ -463,21 +523,33 @@ function App() {
           cliniqApi.getAnnouncements(),
           cliniqApi.getStaffDashboard().catch(() => null),
           cliniqApi.getQueueStatus().catch(() => null),
-          cliniqApi.getUserDevices(userObj.id, currentDeviceLabel).catch(() => null),
         ])
 
+        if (!currentUserRef.current?.id) return
+
+        let mergedUser = userObj
         if (freshUser && freshUser.id) {
           setCurrentUser((prev) => {
-            const mergedUser = { ...prev, ...freshUser }
-            if (JSON.stringify(prev) !== JSON.stringify(mergedUser)) {
-              localStorage.setItem('cliniq_user', JSON.stringify(mergedUser))
-              return mergedUser
+            if (!prev?.id) return null
+            const nextUser = { ...prev, ...freshUser }
+            mergedUser = nextUser
+            currentUserRef.current = nextUser
+            if (JSON.stringify(prev) !== JSON.stringify(nextUser)) {
+              localStorage.setItem('cliniq_user', JSON.stringify(nextUser))
+              window.dispatchEvent(
+                new CustomEvent('cliniq:preferences-updated', { detail: nextUser })
+              )
+              return nextUser
             }
             return prev
           })
+          if (mergedUser === userObj) {
+            mergedUser = { ...currentUserRef.current, ...freshUser }
+            currentUserRef.current = mergedUser
+          }
         }
 
-        const effectiveUser = freshUser?.id ? { ...userObj, ...freshUser } : userObj
+        const effectiveUser = mergedUser
 
         const nowPaused = qStatus?.paused === 'true' || qStatus?.paused === true
         if (nowPaused && !wasPausedRef.current && !active) {
@@ -605,39 +677,15 @@ function App() {
         console.error('Error syncing patient data:', err)
       }
     },
-    [currentUser, sendPushAlertOnce, showCutOffPopup]
+    [sendPushAlertOnce, showCutOffPopup]
   )
 
   const refreshStaffData = useCallback(async () => {
     try {
-      const ua = typeof navigator !== 'undefined' ? navigator.userAgent : ''
-      const browser = /Edg\//i.test(ua)
-        ? 'Microsoft Edge'
-        : /Chrome\//i.test(ua)
-          ? 'Google Chrome'
-          : /Firefox\//i.test(ua)
-            ? 'Mozilla Firefox'
-            : /Safari\//i.test(ua)
-              ? 'Safari'
-              : 'Browser'
-      const os = /Windows NT 10\.0/i.test(ua)
-        ? 'Windows 10/11'
-        : /Windows/i.test(ua)
-          ? 'Windows'
-          : /Mac OS X/i.test(ua)
-            ? 'macOS'
-            : /Android/i.test(ua)
-              ? 'Android'
-              : 'Desktop'
-      const staffDeviceLabel = `${browser} on ${os}`
-
       const [dash, recs, anns] = await Promise.all([
         cliniqApi.getStaffDashboard(),
         cliniqApi.getStaffVisitRecords(),
         cliniqApi.getAnnouncements(),
-        currentUser?.id
-          ? cliniqApi.getUserDevices(currentUser.id, staffDeviceLabel).catch(() => null)
-          : Promise.resolve(null),
       ])
       setStaffDashboardData(dash)
       setStaffRecordsList(recs)
@@ -645,15 +693,15 @@ function App() {
     } catch (err) {
       console.error('Error syncing staff data:', err)
     }
-  }, [currentUser?.id])
+  }, [])
 
   const handleReconnectionSync = useCallback(async () => {
     if (isStaffMode) {
       await refreshStaffData()
-    } else if (currentUser?.id) {
-      await refreshPatientData(currentUser)
+    } else if (currentUserRef.current?.id) {
+      await refreshPatientData(currentUserRef.current)
     }
-  }, [isStaffMode, currentUser, refreshStaffData, refreshPatientData])
+  }, [isStaffMode, refreshStaffData, refreshPatientData])
 
   useEffect(() => {
     if (isStaffMode) {
@@ -663,6 +711,7 @@ function App() {
       }
     } else if (currentUser?.id) {
       initMobileNotifications()
+      registerCurrentDevice(currentUser.id)
       refreshPatientData(currentUser)
       if (currentScreen === 'signin') {
         setCurrentScreen('home')
@@ -680,14 +729,24 @@ function App() {
 
     if (!currentUser?.id) return
     const interval = setInterval(() => {
-      refreshPatientData(currentUser)
-    }, 3000)
+      if (currentUserRef.current?.id) {
+        refreshPatientData(currentUserRef.current)
+      }
+    }, 2000)
     return () => clearInterval(interval)
-  }, [isStaffMode, currentUser, refreshPatientData, refreshStaffData])
+  }, [isStaffMode, currentUser?.id, refreshPatientData, refreshStaffData])
 
   const handleFullSignOut = useCallback(() => {
-    localStorage.removeItem('cliniq_token')
-    localStorage.removeItem('cliniq_user')
+    const activeUserId = currentUserRef.current?.id
+    if (activeUserId) {
+      unregisterCurrentDevice(activeUserId)
+    }
+    try {
+      localStorage.removeItem('cliniq_token')
+      localStorage.removeItem('cliniq_user')
+    } catch {}
+    currentUserRef.current = null
+    activeTicketRef.current = null
     previousActiveTicketRef.current = null
     lastNotifiedStatusRef.current = ''
     acknowledgedApproachingTicketRef.current = null
@@ -706,38 +765,65 @@ function App() {
 
   useEffect(() => {
     const disconnect = connectQueueSocket((wsEvent) => {
-      if (isStaffMode) {
-        if (wsEvent.event === 'FORCE_SIGNOUT' && wsEvent.targetUserId === currentUser?.id) {
+      const activeUser = currentUserRef.current
+      const currentTicket = activeTicketRef.current
+
+      if (wsEvent.event === 'FORCE_SIGNOUT') {
+        if (activeUser?.id && (!wsEvent.targetUserId || Number(wsEvent.targetUserId) === Number(activeUser.id))) {
+          window.dispatchEvent(new CustomEvent('cliniq:devices-updated'))
           handleFullSignOut()
-          return
         }
+        return
+      }
+
+      if (wsEvent.event === 'DEVICES_UPDATED') {
+        if (activeUser?.id && (!wsEvent.targetUserId || Number(wsEvent.targetUserId) === Number(activeUser.id))) {
+          window.dispatchEvent(new CustomEvent('cliniq:devices-updated'))
+        }
+        if (!isStaffMode && activeUser?.id) {
+          refreshPatientData(activeUser)
+        }
+        return
+      }
+
+      if (wsEvent.event === 'PREFERENCES_UPDATED') {
+        if (activeUser?.id && (!wsEvent.targetUserId || Number(wsEvent.targetUserId) === Number(activeUser.id))) {
+          window.dispatchEvent(new CustomEvent('cliniq:preferences-updated'))
+          if (!isStaffMode) {
+            refreshPatientData(activeUser)
+          }
+        }
+        return
+      }
+
+      if (isStaffMode) {
         refreshStaffData()
         return
       }
 
-      if (currentUser?.id) {
+      if (activeUser?.id) {
         if (wsEvent.event === 'QUEUE_STATUS_CHANGED') {
           cliniqApi
             .getQueueStatus()
             .then((qStatus) => {
               const nowPaused = qStatus?.paused === 'true' || qStatus?.paused === true
               wasPausedRef.current = nowPaused
-              if (nowPaused && !activeTicket) {
+              if (nowPaused && !currentTicket) {
                 showCutOffPopup(qStatus?.reason || wsEvent.message)
               }
             })
             .catch(() => {})
         }
 
-        refreshPatientData(currentUser)
+        refreshPatientData(activeUser)
 
-        if (wsEvent.targetUserId === currentUser.id) {
-          const ticketNum = wsEvent.queueNumber || activeTicket?.queueNumber || ''
-          const ticketKey = wsEvent.ticketId || activeTicket?.id || ticketNum
+        if (Number(wsEvent.targetUserId) === Number(activeUser.id)) {
+          const ticketNum = wsEvent.queueNumber || currentTicket?.queueNumber || ''
+          const ticketKey = wsEvent.ticketId || currentTicket?.id || ticketNum
 
           if (
             wsEvent.event === 'APPROACHING_TURN' &&
-            (currentUser.approachingTurnAlerts ?? true)
+            (activeUser.approachingTurnAlerts ?? true)
           ) {
             sendPushAlertOnce(
               `APPROACHING_${ticketKey}`,
@@ -747,7 +833,7 @@ function App() {
             if (
               Date.now() >= justCheckedInUntilRef.current &&
               acknowledgedApproachingTicketRef.current !== ticketKey &&
-              !isTicketAtClinic(activeTicket)
+              !isTicketAtClinic(currentTicket)
             ) {
               acknowledgedApproachingTicketRef.current = ticketKey
               setCurrentScreen((prev) =>
@@ -756,7 +842,7 @@ function App() {
             }
           } else if (
             wsEvent.event === 'NOW_SERVING' &&
-            (currentUser.inAppAlerts ?? true)
+            (activeUser.inAppAlerts ?? true)
           ) {
             sendPushAlertOnce(
               `NOW_SERVING_${ticketKey}`,
@@ -789,14 +875,12 @@ function App() {
             acknowledgedServingTicketRef.current = null
             setActiveTicket(null)
             setCurrentScreen('noActiveQueue')
-          } else if (wsEvent.event === 'FORCE_SIGNOUT') {
-            handleFullSignOut()
           }
         }
       }
     })
     return disconnect
-  }, [isStaffMode, currentUser, activeTicket, refreshPatientData, refreshStaffData, handleFullSignOut, sendPushAlertOnce, showCutOffPopup])
+  }, [isStaffMode, refreshPatientData, refreshStaffData, handleFullSignOut, sendPushAlertOnce, showCutOffPopup])
 
   const handleConfirmAtClinic = useCallback(
     async (t) => {
@@ -1129,6 +1213,7 @@ function App() {
               setCurrentUser(authRes.user)
               setRegistrationData(authRes.user)
               initMobileNotifications()
+              registerCurrentDevice(authRes.user.id)
               refreshPatientData(authRes.user)
             }
             setCurrentScreen('registrationSuccess')
@@ -1300,6 +1385,10 @@ function App() {
           queueNumber={activeTicket?.queueNumber || '—'}
           nowServing={globalNowServing}
           status="Approaching"
+          soundEnabled={
+            (currentUser?.approachingTurnAlerts ?? true) &&
+            (currentUser?.inAppAlerts ?? true)
+          }
           onHome={() => setCurrentScreen('home')}
           onQueue={() => setCurrentScreen('queueTracking')}
           onVisits={goToVisitsTab}
@@ -1583,6 +1672,7 @@ function App() {
           user={currentUser}
           onUpdateUser={(updatedUser) => {
             localStorage.setItem('cliniq_user', JSON.stringify(updatedUser))
+            currentUserRef.current = updatedUser
             setCurrentUser(updatedUser)
           }}
           onBack={() => setCurrentScreen('profile')}
@@ -1624,8 +1714,10 @@ function App() {
         onSignInSuccess={(authRes) => {
           localStorage.setItem('cliniq_token', authRes.token)
           localStorage.setItem('cliniq_user', JSON.stringify(authRes.user))
+          currentUserRef.current = authRes.user
           setCurrentUser(authRes.user)
           initMobileNotifications()
+          registerCurrentDevice(authRes.user?.id)
           refreshPatientData(authRes.user)
           setCurrentScreen('home')
         }}

@@ -39,6 +39,37 @@ function getDeviceDetails() {
   return `${browser} on ${os}`
 }
 
+function normalizeStaffDevices(list, fallbackName) {
+  const raw = Array.isArray(list) ? list : []
+  const map = new Map()
+
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const name = item.trim()
+      if (!name || name.toLowerCase() === 'android mobile device') continue
+      map.set(name, { name, active: true })
+    } else if (item && typeof item === 'object') {
+      const name = String(item.name || item.device || item.label || '').trim()
+      if (!name || name.toLowerCase() === 'android mobile device') continue
+      const isActive =
+        typeof item.active === 'boolean'
+          ? item.active
+          : String(item.active ?? 'true').toLowerCase() === 'true'
+      map.set(name, { name, active: isActive })
+    }
+  }
+
+  if (map.size > 0) {
+    return Array.from(map.values())
+  }
+
+  if (typeof fallbackName === 'string' && fallbackName.trim()) {
+    return [{ name: fallbackName.trim(), active: true }]
+  }
+
+  return []
+}
+
 function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfile }) {
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
@@ -50,9 +81,8 @@ function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfi
   const [isResetMode, setIsResetMode] = useState(false)
 
   const deviceName = getDeviceDetails()
-  const [devices, setDevices] = useState([deviceName])
+  const [devices, setDevices] = useState(() => [{ name: deviceName, active: true }])
 
-  // Load saved values mula sa staffUser at localStorage backup
   useEffect(() => {
     let localExtra = {}
     try {
@@ -75,7 +105,6 @@ function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfi
     }
   }, [staffUser])
 
-  // Sync active staff devices mula sa Ktor backend
   useEffect(() => {
     const targetId = staffUser?.id || 1
     let active = true
@@ -83,8 +112,8 @@ function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfi
     const syncDevices = async () => {
       try {
         const res = await cliniqApi.getUserDevices(targetId, deviceName)
-        if (active && Array.isArray(res?.devices) && res.devices.length > 0) {
-          setDevices(res.devices)
+        if (active && Array.isArray(res?.devices)) {
+          setDevices(normalizeStaffDevices(res.devices, deviceName))
         }
       } catch {
         // Fallback to local current device
@@ -112,7 +141,6 @@ function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfi
     }
   }
 
-  // Helper para mag-save sa MySQL + localStorage + parent state
   const persistStaffAccount = async (overrides = {}) => {
     const nextFullName = (overrides.fullName ?? fullName).trim() || staffUser?.fullName || 'Clinic Staff'
     const nextEmail = (overrides.email ?? email).trim()
@@ -159,7 +187,6 @@ function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfi
     return mergedUser
   }
 
-  // Auto-save agad ang photo sa MySQL at state pagkapili ng image
   const handlePhotoChange = (event) => {
     const file = event.target.files?.[0]
     if (!file) return
@@ -206,7 +233,6 @@ function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfi
     reader.readAsDataURL(file)
   }
 
-  // Save Account Information (Full Name, Email Address, Role, Photo)
   const handleSaveAccount = async (event) => {
     event.preventDefault()
 
@@ -231,7 +257,6 @@ function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfi
     }
   }
 
-  // Change Password or Reset Password in MySQL
   const handleUpdatePassword = async (event) => {
     event.preventDefault()
 
@@ -293,7 +318,6 @@ function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfi
     }
   }
 
-  // Sign Out from All Devices
   const handleSignOutDevices = async () => {
     const confirmed = window.confirm('Sign out from all active staff devices?')
     if (!confirmed) return
@@ -313,7 +337,6 @@ function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfi
 
   return (
     <div className="staff-settings-screen">
-      {/* LEFT SIDEBAR */}
       <aside className="staff-settings-sidebar">
         <div className="staff-settings-brand">
           <img
@@ -342,7 +365,6 @@ function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfi
         </nav>
       </aside>
 
-      {/* RIGHT MAIN AREA */}
       <div className="staff-settings-main">
         <header className="staff-settings-topbar">
           <button
@@ -380,12 +402,10 @@ function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfi
             Manage your account preferences and system settings.
           </p>
 
-          {/* ACCOUNT INFORMATION CARD */}
           <section className="staff-settings-account-card">
             <h2>Account Information</h2>
 
             <div className="staff-settings-account-layout">
-              {/* LEFT: PROFILE PHOTO */}
               <div className="staff-settings-photo-section">
                 <div className="staff-settings-avatar">
                   {photoPreview ? (
@@ -419,7 +439,6 @@ function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfi
                 />
               </div>
 
-              {/* RIGHT: ACCOUNT DETAILS */}
               <form
                 className="staff-settings-account-form"
                 onSubmit={handleSaveAccount}
@@ -474,9 +493,7 @@ function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfi
             </div>
           </section>
 
-          {/* TWO BOTTOM CARDS */}
           <div className="staff-settings-bottom-grid">
-            {/* CHANGE / RESET PASSWORD CARD */}
             <section className="staff-settings-password-card">
               <h2>{isResetMode ? 'Reset Password' : 'Change Password'}</h2>
 
@@ -543,41 +560,45 @@ function StaffSettings({ staffUser, onUpdateUser, onRefresh, onNavigate, onProfi
               </form>
             </section>
 
-            {/* MANAGE DEVICES CARD */}
             <section className="staff-settings-devices-card">
               <h2>Manage Devices</h2>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '12px' }}>
-                {devices.map((itemName) => (
-                  <div key={itemName} className="staff-settings-device" style={{ marginBottom: 0 }}>
-                    <svg viewBox="0 0 36 30" width="36" height="30" fill="none" aria-hidden="true">
-                      <rect x="5" y="3" width="26" height="20" stroke="#222" strokeWidth="1.5" />
-                      <path d="M2 26H34L32 28H4L2 26Z" fill="#555" />
-                    </svg>
+                {devices.map((item) => {
+                  const isDeviceActive = Boolean(item?.active)
+                  return (
+                    <div key={item.name} className="staff-settings-device" style={{ marginBottom: 0 }}>
+                      <svg viewBox="0 0 36 30" width="36" height="30" fill="none" aria-hidden="true">
+                        <rect x="5" y="3" width="26" height="20" stroke="#222" strokeWidth="1.5" />
+                        <path d="M2 26H34L32 28H4L2 26Z" fill="#555" />
+                      </svg>
 
-                    <div className="staff-settings-device-info" style={{ flex: 1 }}>
-                      <strong>{itemName}</strong>
-                      <p style={{ color: '#15803d', fontWeight: 600 }}>
-                        Active session • Connected to clinic server
-                      </p>
+                      <div className="staff-settings-device-info" style={{ flex: 1 }}>
+                        <strong>{item.name}</strong>
+                        <p style={{ color: isDeviceActive ? '#15803d' : '#6b7280', fontWeight: 600 }}>
+                          {isDeviceActive
+                            ? 'Active session • Connected to clinic server'
+                            : 'Signed out'}
+                        </p>
+                      </div>
+
+                      {isDeviceActive && item.name === deviceName && (
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            color: '#8b0000',
+                            backgroundColor: '#fde8e8',
+                            padding: '3px 8px',
+                            borderRadius: '999px',
+                          }}
+                        >
+                          This device
+                        </span>
+                      )}
                     </div>
-
-                    {itemName === deviceName && (
-                      <span
-                        style={{
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          color: '#8b0000',
-                          backgroundColor: '#fde8e8',
-                          padding: '3px 8px',
-                          borderRadius: '999px',
-                        }}
-                      >
-                        This device
-                      </span>
-                    )}
-                  </div>
-                ))}
+                  )
+                })}
               </div>
 
               <button

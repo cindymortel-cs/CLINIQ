@@ -1,6 +1,63 @@
-import { useState, useEffect } from 'react'
-import { cliniqApi } from './api/cliniqApi'
+import { useState, useEffect, useMemo } from 'react'
+import { cliniqApi, API_BASE } from './api/cliniqApi'
 import PasswordInput from './PasswordInput'
+
+function getOrCreateDeviceTag() {
+  const storageKey = 'cliniq_patient_device_tag'
+  if (typeof window === 'undefined') return 'WEB'
+  try {
+    let existing = window.localStorage.getItem(storageKey)
+    if (!existing) {
+      existing = Math.random().toString(36).slice(2, 6).toUpperCase()
+      window.localStorage.setItem(storageKey, existing)
+    }
+    return existing
+  } catch {
+    return 'WEB'
+  }
+}
+
+function buildDeviceLabel() {
+  if (typeof window === 'undefined') return 'Clinic Browser'
+  const ua = navigator.userAgent || ''
+  const isCapacitor = Boolean(window.Capacitor?.isNativePlatform?.() || window.Capacitor)
+  const isAndroid = /Android/i.test(ua)
+  const isIOS = /iPhone|iPad|iPod/i.test(ua)
+
+  let platformName = 'Laptop / Desktop Browser'
+  if (isCapacitor) {
+    platformName = isIOS ? 'iPhone App' : 'Android App'
+  } else if (isIOS) {
+    platformName = 'iPhone / iOS Browser'
+  } else if (isAndroid) {
+    platformName = 'Android Browser'
+  }
+
+  return `${platformName} · ${getOrCreateDeviceTag()}`
+}
+
+function parseDeviceList(list) {
+  const raw = Array.isArray(list) ? list : []
+  const map = new Map()
+
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const name = item.trim()
+      if (!name || name.toLowerCase() === 'android mobile device') continue
+      map.set(name, { name, active: true })
+    } else if (item && typeof item === 'object') {
+      const name = String(item.name || item.device || item.label || '').trim()
+      if (!name || name.toLowerCase() === 'android mobile device') continue
+      const isActive =
+        typeof item.active === 'boolean'
+          ? item.active
+          : String(item.active ?? 'true').toLowerCase() === 'true'
+      map.set(name, { name, active: isActive })
+    }
+  }
+
+  return Array.from(map.values())
+}
 
 function AccountSecurity({
   userId,
@@ -14,16 +71,10 @@ function AccountSecurity({
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [saving, setSaving] = useState(false)
+  const [signingOutAll, setSigningOutAll] = useState(false)
 
-  const isAndroidApp =
-    typeof window !== 'undefined' &&
-    (Boolean(window.Capacitor) || /Android/i.test(navigator.userAgent))
-
-  const deviceName = isAndroidApp
-    ? 'Android Mobile Device'
-    : 'Current Browser Session'
-
-  const [devices, setDevices] = useState([deviceName])
+  const deviceName = useMemo(() => buildDeviceLabel(), [])
+  const [devices, setDevices] = useState(() => [{ name: deviceName, active: true }])
 
   useEffect(() => {
     if (!userId) return
@@ -32,19 +83,26 @@ function AccountSecurity({
     const syncDevices = async () => {
       try {
         const res = await cliniqApi.getUserDevices(userId, deviceName)
-        if (active && Array.isArray(res?.devices) && res.devices.length > 0) {
-          setDevices(res.devices)
+        if (active && Array.isArray(res?.devices)) {
+          setDevices(parseDeviceList(res.devices))
         }
       } catch {
-        // Keep local device fallback
+        // Keep current list on network error
       }
     }
 
+    const handleDevicesUpdated = () => {
+      syncDevices()
+    }
+
     syncDevices()
-    const interval = setInterval(syncDevices, 4000)
+    const interval = setInterval(syncDevices, 2000)
+    window.addEventListener('cliniq:devices-updated', handleDevicesUpdated)
+
     return () => {
       active = false
       clearInterval(interval)
+      window.removeEventListener('cliniq:devices-updated', handleDevicesUpdated)
     }
   }, [userId, deviceName])
 
@@ -73,18 +131,31 @@ function AccountSecurity({
   }
 
   const handleSignOutAll = async () => {
+    if (signingOutAll) return
     const confirmed = window.confirm('Are you sure you want to sign out from all devices?')
     if (!confirmed) return
 
+    setSigningOutAll(true)
     try {
       if (userId) {
-        await cliniqApi.signOutAllDevices(userId)
+        if (typeof cliniqApi.signOutAllDevices === 'function') {
+          await cliniqApi.signOutAllDevices(userId)
+        } else if (typeof cliniqApi.signOutOtherDevices === 'function') {
+          await cliniqApi.signOutOtherDevices(userId)
+        } else {
+          await fetch(`${API_BASE}/users/${userId}/devices/signout-all`, {
+            method: 'POST',
+          })
+        }
       }
     } catch {
-      // Proceed with local sign out
-    }
-    if (onSignOut) {
-      onSignOut()
+      // Proceed with local sign out even if request fails
+    } finally {
+      setDevices([])
+      setSigningOutAll(false)
+      if (typeof onSignOut === 'function') {
+        onSignOut()
+      }
     }
   }
 
@@ -268,46 +339,57 @@ function AccountSecurity({
           </p>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
-            {devices.map((itemName) => (
-              <div
-                key={itemName}
-                style={{
-                  background: '#fff',
-                  border: '1px solid #8b0000',
-                  borderRadius: '10px',
-                  padding: '10px 12px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: '13px' }}>{itemName}</div>
-                  <div style={{ fontSize: '11px', color: '#15803d', fontWeight: 600 }}>
-                    Active now • Clinic Wi-Fi
+            {devices.map((item) => {
+              const isDeviceActive = Boolean(item?.active)
+              return (
+                <div
+                  key={item.name}
+                  style={{
+                    background: '#fff',
+                    border: `1px solid ${isDeviceActive ? '#8b0000' : '#d1d5db'}`,
+                    borderRadius: '10px',
+                    padding: '10px 12px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    opacity: isDeviceActive ? 1 : 0.72,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '13px' }}>{item.name}</div>
+                    {isDeviceActive ? (
+                      <div style={{ fontSize: '11px', color: '#15803d', fontWeight: 600 }}>
+                        Active now • Clinic Wi-Fi
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: '11px', color: '#6b7280', fontWeight: 600 }}>
+                        Signed out
+                      </div>
+                    )}
                   </div>
-                </div>
 
-                {itemName === deviceName && (
-                  <span
-                    style={{
-                      fontSize: '10.5px',
-                      fontWeight: 700,
-                      color: '#8b0000',
-                      background: '#fde8e8',
-                      padding: '3px 8px',
-                      borderRadius: '999px',
-                    }}
-                  >
-                    This device
-                  </span>
-                )}
-              </div>
-            ))}
+                  {isDeviceActive && item.name === deviceName && (
+                    <span
+                      style={{
+                        fontSize: '10.5px',
+                        fontWeight: 700,
+                        color: '#8b0000',
+                        background: '#fde8e8',
+                        padding: '3px 8px',
+                        borderRadius: '999px',
+                      }}
+                    >
+                      This device
+                    </span>
+                  )}
+                </div>
+              )
+            })}
           </div>
 
           <button
             type="button"
+            disabled={signingOutAll}
             onClick={handleSignOutAll}
             style={{
               width: '100%',
@@ -321,7 +403,7 @@ function AccountSecurity({
               cursor: 'pointer',
             }}
           >
-            Sign out from all devices
+            {signingOutAll ? 'Signing out...' : 'Sign out from all devices'}
           </button>
         </div>
       </div>

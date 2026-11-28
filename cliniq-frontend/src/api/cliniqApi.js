@@ -128,6 +128,12 @@ export const cliniqApi = {
       body: JSON.stringify(prefs),
     }),
 
+  updateNotifications: (userId, inAppAlerts, approachingTurnAlerts) =>
+    request(`/users/${userId}/notifications`, {
+      method: 'PUT',
+      body: JSON.stringify({ inAppAlerts, approachingTurnAlerts }),
+    }),
+
   getUserDevices: (userId, currentDevice) =>
     request(
       `/users/${userId}/devices${

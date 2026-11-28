@@ -22,10 +22,15 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
+private data class DeviceSessionEntry(
+    val name: String,
+    var active: Boolean
+)
+
 private val manilaZone = ZoneId.of("Asia/Manila")
 private val timeFormatter = DateTimeFormatter.ofPattern("hh:mm a").withZone(manilaZone)
 private val dateFormatter = DateTimeFormatter.ofPattern("MMM dd, yyyy").withZone(manilaZone)
-private val userDeviceSessions = ConcurrentHashMap<Int, MutableSet<String>>()
+private val userDeviceSessions = ConcurrentHashMap<Int, MutableMap<String, DeviceSessionEntry>>()
 private val isCheckInPaused = AtomicBoolean(false)
 
 @Volatile
@@ -378,19 +383,57 @@ fun Application.configureRouting() {
                     it[approachingTurnAlerts] = req.approachingTurnAlerts
                 }
             }
+            QueueBroadcaster.broadcast(
+                WsEvent(
+                    event = "PREFERENCES_UPDATED",
+                    targetUserId = userId,
+                    message = "Notification preferences updated."
+                )
+            )
             call.respond(mapOf("message" to "Notification preferences saved."))
         }
 
         get("/api/users/{id}/devices") {
             val userId = call.parameters["id"]?.toIntOrNull() ?: return@get call.respond(HttpStatusCode.BadRequest)
             val currentDevice = call.request.queryParameters["device"]?.trim()?.takeIf { it.isNotBlank() }
-            val devices = userDeviceSessions.computeIfAbsent(userId) {
-                Collections.synchronizedSet(linkedSetOf())
+            val sessionMap = userDeviceSessions.computeIfAbsent(userId) {
+                Collections.synchronizedMap(linkedMapOf<String, DeviceSessionEntry>())
             }
-            if (currentDevice != null) {
-                devices.add(currentDevice)
+            sessionMap.keys.removeIf { it.equals("Android Mobile Device", ignoreCase = true) }
+            if (currentDevice != null && !currentDevice.equals("Android Mobile Device", ignoreCase = true)) {
+                sessionMap[currentDevice] = DeviceSessionEntry(name = currentDevice, active = true)
             }
-            call.respond(mapOf("devices" to devices.toList()))
+            val payload = sessionMap.values.map {
+                mapOf("name" to it.name, "active" to it.active.toString())
+            }
+            call.respond(mapOf("devices" to payload))
+        }
+
+        post("/api/users/{id}/devices/signout") {
+            val userId = call.parameters["id"]?.toIntOrNull() ?: return@post call.respond(HttpStatusCode.BadRequest)
+            val queryDevice = call.request.queryParameters["device"]?.trim()?.takeIf { it.isNotBlank() }
+            val bodyDevice = runCatching {
+                val raw = call.receiveText()
+                Json.parseToJsonElement(raw).jsonObject["device"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+            val targetDevice = queryDevice ?: bodyDevice
+
+            val sessionMap = userDeviceSessions[userId]
+            if (sessionMap != null && targetDevice != null) {
+                val matchedKey = sessionMap.keys.firstOrNull { it.equals(targetDevice, ignoreCase = true) }
+                if (matchedKey != null) {
+                    sessionMap[matchedKey] = DeviceSessionEntry(name = matchedKey, active = false)
+                }
+            }
+
+            QueueBroadcaster.broadcast(
+                WsEvent(
+                    event = "DEVICES_UPDATED",
+                    targetUserId = userId,
+                    message = "Device signed out."
+                )
+            )
+            call.respond(mapOf("message" to "Device signed out."))
         }
 
         post("/api/users/{id}/devices/signout-all") {

@@ -1,16 +1,31 @@
+import { useEffect } from 'react'
 import './QueueNotification.css'
+import { playAlertChime } from './mobileNotifications'
 
 function QueueNotification({
   ticket,
   queueNumber = 'A-024',
   nowServing = 'None',
   status = 'Approaching',
+  soundEnabled = true,
   onAtClinic,
   onHome,
   onQueue,
   onVisits,
   onProfile
 }) {
+  useEffect(() => {
+    if (!soundEnabled) return
+
+    playAlertChime()
+
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([220, 120, 220])
+      }
+    } catch {}
+  }, [queueNumber, status, soundEnabled])
+
   const handleConfirmClick = () => {
     if (ticket?.id) {
       try {

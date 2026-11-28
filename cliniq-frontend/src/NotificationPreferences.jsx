@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import './NotificationPreferences.css'
 import { cliniqApi } from './api/cliniqApi'
 
@@ -18,11 +18,56 @@ function NotificationPreferences({
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    if (user) {
+    if (user && !saving) {
       setInAppAlerts(user.inAppAlerts ?? true)
       setApproachingAlerts(user.approachingTurnAlerts ?? true)
     }
-  }, [user])
+  }, [user, saving])
+
+  const syncLatestPreferences = useCallback(async () => {
+    if (!user?.id || saving) return
+    try {
+      const freshUser = await cliniqApi.getUser(user.id)
+      if (freshUser && !saving) {
+        const nextInApp = freshUser.inAppAlerts ?? true
+        const nextApproaching = freshUser.approachingTurnAlerts ?? true
+        setInAppAlerts(nextInApp)
+        setApproachingAlerts(nextApproaching)
+        if (onUpdateUser) {
+          onUpdateUser({
+            ...user,
+            ...freshUser,
+            inAppAlerts: nextInApp,
+            approachingTurnAlerts: nextApproaching,
+          })
+        }
+      }
+    } catch {}
+  }, [user, saving, onUpdateUser])
+
+  useEffect(() => {
+    if (!user?.id) return
+
+    const handlePreferencesEvent = (event) => {
+      if (saving) return
+      const detailUser = event?.detail
+      if (detailUser && Number(detailUser.id) === Number(user.id)) {
+        setInAppAlerts(detailUser.inAppAlerts ?? true)
+        setApproachingAlerts(detailUser.approachingTurnAlerts ?? true)
+      } else {
+        syncLatestPreferences()
+      }
+    }
+
+    syncLatestPreferences()
+    const interval = setInterval(syncLatestPreferences, 2000)
+    window.addEventListener('cliniq:preferences-updated', handlePreferencesEvent)
+
+    return () => {
+      clearInterval(interval)
+      window.removeEventListener('cliniq:preferences-updated', handlePreferencesEvent)
+    }
+  }, [user?.id, saving, syncLatestPreferences])
 
   const handleToggle = async (nextInApp, nextApproaching) => {
     setInAppAlerts(nextInApp)
@@ -32,15 +77,23 @@ function NotificationPreferences({
     setSaving(true)
     try {
       await cliniqApi.updateNotifications(user.id, nextInApp, nextApproaching)
-      if (onUpdateUser) {
-        onUpdateUser({
-          ...user,
-          inAppAlerts: nextInApp,
-          approachingTurnAlerts: nextApproaching,
-        })
+      const updatedUser = {
+        ...user,
+        inAppAlerts: nextInApp,
+        approachingTurnAlerts: nextApproaching,
       }
+      if (onUpdateUser) {
+        onUpdateUser(updatedUser)
+      }
+      window.dispatchEvent(
+        new CustomEvent('cliniq:preferences-updated', { detail: updatedUser })
+      )
     } catch (err) {
       window.alert(err.message || 'Failed to save notification preferences.')
+      if (user) {
+        setInAppAlerts(user.inAppAlerts ?? true)
+        setApproachingAlerts(user.approachingTurnAlerts ?? true)
+      }
     } finally {
       setSaving(false)
     }
