@@ -52,6 +52,18 @@ It streamlines check-ins, live queue monitoring, alerts, and visit records for f
 
 ---
 
+## 📱 Screenshots
+
+| Sign In | Queue Status | Your Turn |
+| :---: | :---: | :---: |
+| <img src="./screenshots/sign-in.png" width="220" /> | <img src="./screenshots/queue-status.png" width="220" /> | <img src="./screenshots/your-turn.png" width="220" /> |
+
+| Staff Dashboard | Manage Queue | Call Next Patient |
+| :---: | :---: | :---: |
+| <img src="./screenshots/staff-dashboard.png" width="320" /> | <img src="./screenshots/manage-queue.png" width="320" /> | <img src="./screenshots/call-next.png" width="320" /> |
+
+---
+
 ## 🛠️ Technologies Used
 
 | Layer | Technologies |
