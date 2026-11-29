@@ -57,6 +57,10 @@ CLINIQ is a clinic queue management and notification platform built with a React
 - `README.md` — Project documentation and setup guide.
 
 ## Developers
-- **Kate Hannah Bem De Leon** ('ak')
+- **Kate Hannah Bem De Leon** (`kateehannah`)
 - **Cindy Pauleen Mortel** (`cindymortel-cs`)
 - **Rechel Umali** (`rechelalalala`)
+
+---
+
+![CLINIQ Footer](./footer_wave_logo.png)
