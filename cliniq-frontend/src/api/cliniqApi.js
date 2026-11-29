@@ -1,4 +1,4 @@
-const DEFAULT_HOST = "192.168.1.4:8080";
+const DEFAULT_HOST = "172.20.10.2:8080";
 
 function resolveServerHost() {
   const isNative = !!(window.Capacitor?.isNativePlatform?.() || window.Capacitor);
