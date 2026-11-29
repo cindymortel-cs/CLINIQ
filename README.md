@@ -1,6 +1,3 @@
-# CLINIQ
-*Clinic Queue Management and Real-Time Notification System*
-
 ![CLINIQ Banner](./banner.png)
 
 ## Project Overview
