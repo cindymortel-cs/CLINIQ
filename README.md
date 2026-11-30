@@ -52,15 +52,22 @@ It streamlines check-ins, live queue monitoring, alerts, and visit records for f
 
 ---
 
+
 ## 📱 Screenshots
+
+### Patient Interface
 
 | Sign In | Queue Status | Your Turn |
 | :---: | :---: | :---: |
-| <img src="./screenshots/sign-in.png" width="220" /> | <img src="./screenshots/queue-status.png" width="220" /> | <img src="./screenshots/your-turn.png" width="220" /> |
+| <img src="./screenshots/sign-in.jpg" alt="Patient Sign In" width="220" /> | <img src="./screenshots/queue-status.jpg" alt="Queue Status" width="220" /> | <img src="./screenshots/your_turn.jpg" alt="Your Turn Notification" width="220" /> |
+| Allows patients to securely sign in using their CLINIQ credentials. | Displays the patient's queue number, current queue status, and estimated waiting time. | Notifies patients when their queue number is called by clinic staff. |
+
+### Clinic Staff Interface
 
 | Staff Dashboard | Manage Queue | Call Next Patient |
 | :---: | :---: | :---: |
-| <img src="./screenshots/staff-dashboard.png" width="320" /> | <img src="./screenshots/manage-queue.png" width="320" /> | <img src="./screenshots/call-next.png" width="320" /> |
+| <img src="./screenshots/staff_dashboard.png" alt="Staff Dashboard" width="320" /> | <img src="./screenshots/manage_queue.png" alt="Queue Management" width="320" /> | <img src="./screenshots/call_next.png" alt="Call Next Patient" width="320" /> |
+| Provides an overview of patient queues, waiting patients, priority cases, and clinic status. | Allows clinic staff to monitor patient tickets and manage queue priorities. | Enables clinic staff to call the next eligible patient and update their queue status. |
 
 ---
 
