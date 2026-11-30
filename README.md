@@ -2,9 +2,6 @@
   <img src="./banner.png" alt="CLINIQ Banner" width="100%" />
 </p>
 
-<p align="center">
-  <strong>Clinic Queue Management and Real-Time Notification System</strong>
-</p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/React-Vite-990000?style=for-the-badge&logo=react&logoColor=white" alt="React Vite" />
@@ -159,7 +156,7 @@ CLINIQ/
 | **Cindy Pauleen Mortel** | [@cindymortel-cs](https://github.com/cindymortel-cs) |
 | **Rechel Umali** | [@rechelalalala](https://github.com/rechelalalala) |
 
----
+
 
 <p align="center">
   <img src="./footer_wave_logo.png" alt="CLINIQ Footer" width="100%" />
